@@ -97,6 +97,22 @@ test('a tendon\'s spring with a dead band pulls only outside it, as the referenc
     if (!withoutMujoco) await matchesWrittenBack('deadBand', drawing, run);
 });
 
+test('a term added to a tendon\'s force in the canvas pulls every joint it runs over', async () => {
+    const strap = imported.tendons.find(({ name }) => name === 'Strap');
+    const pulled = (torque) => updateTendon(imported, strap.id, { drive: { mode: 'torque', torque } });
+    // 0.1 N from its drive and 0.2 N from the term: as a drive of 0.3 N.
+    const { document } = buildModel(pulled(0.1), { timeStep: 0.001, runTime: 1 });
+    const node = document.nodes.find(({ name }) => name === 'Strap');
+    const force = node.states.find(({ symbol }) => symbol === 'force');
+    node.sourceTerms.push({ id: 900000, state: 'force', expression: '0.2', parameters: [], setsValue: true, expressionModel: { latex: '0.2', mathJson: 0.2, output: { stateId: force.id }, bindings: [] } });
+    const run = await runDocument(directory, 'termOnTendon', document);
+    const reference = simulate(pulled(0.3), run.times);
+    for (const name of ['Shoulder', 'Elbow']) {
+        const difference = largestDifference(seriesOf(run, imported, name), reference[jointNamed(imported, name).id]);
+        assert.ok(difference < 1e-9, `${name} differs from the reference by ${difference}.`);
+    }
+});
+
 test('a tendon over the elbow and both fingers, its damping kept only where the mass matrix has entries, and a coupling of a polynomial', async () => {
     const [elbow, left, right] = ['Elbow', 'Left', 'Right'].map((name) => jointNamed(imported, name).id);
     const strung = addTendon(imported, [{ joint: elbow, coef: 0.2 }, { joint: left, coef: 1 }, { joint: right, coef: -0.5 }], { name: 'Mixed' });

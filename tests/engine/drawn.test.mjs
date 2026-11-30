@@ -372,6 +372,89 @@ test('a ball joint is driven: a torque turns it, a servo turns it to its setpoin
     assert.ok(most(stopped) > 0.3 && most(stopped) < 0.5 * most(free), `The limit should hold the turn back, to ${most(stopped)} rad against ${most(free)} without it.`);
 });
 
+// A drive's torque is a state, jointTorque, on the solid its joint carries, which the joint reads back: an Update term
+// added to it in the canvas adds to what the drive gives.
+let termId = 900000;
+// A source term on `solidName`, setting `value` (or 0.5 value (1 + sin 3t), `waving`) into `symbol`.
+function addTerm(document, solidName, symbol, value, waving = false) {
+    const node = document.nodes.find(({ name }) => name === solidName);
+    const state = node.states.find((candidate) => candidate.symbol === symbol);
+    const mathJson = waving ? ['Multiply', value / 2, ['Add', 1, ['Sin', ['Multiply', 3, 't']]]] : value;
+    const latex = waving ? `${value / 2}\\cdot \\left(1+\\sin\\left(3\\cdot t\\right)\\right)` : String(value);
+    node.sourceTerms.push({
+        id: termId++, state: symbol, expression: latex, parameters: [], setsValue: true,
+        expressionModel: { latex, mathJson, output: { stateId: state.id }, bindings: waving ? [{ kind: 'time', symbol: 't' }] : [] }
+    });
+    return document;
+}
+// A node of its own whose `command` is `value`, and a relationship adding it to `symbol` on `solidName`.
+function addCommand(document, solidName, symbol, value) {
+    const node = document.nodes.find(({ name }) => name === solidName);
+    const state = node.states.find((candidate) => candidate.symbol === symbol);
+    const command = { id: termId++, name: 'Command', symbol: 'command', initialValue: value, unit: state.unit };
+    const controller = { id: termId++, name: 'Controller', position: [0, 3, 0], states: [command], sourceTerms: [], appearance: node.appearance };
+    document.nodes.push(controller);
+    addTerm(document, 'Controller', 'command', value);
+    document.edges.push({
+        id: termId++, name: 'Command', directionality: 'directed', source: { nodeId: controller.id }, target: { nodeId: node.id }, parameters: [], equation: '',
+        equationModel: { bindings: [{ symbol: 'u', kind: 'state', role: 'source', nodeId: controller.id, stateId: command.id }], definitions: [], outputs: [{ role: 'target', stateId: state.id, mathJson: 'u', setsValue: true }] },
+        appearance: document.edges[0].appearance
+    });
+    return document;
+}
+
+test('a term added to a joint\'s torque in the canvas drives the joint, whatever drives it already', async () => {
+    const pivotOf = (drawing, drive) => updateJoint(drawing, jointNamed(drawing, 'Pivot').id, { drive });
+    const pendulum = (drive) => pivotOf(exampleDrawing('pendulum'), drive);
+    const compare = async (name, document, expected, solids) => {
+        const run = await runDocument(directory, name, document);
+        const reference = simulate(expected, run.times);
+        for (const solid of solids) for (const [axis, symbol] of ['x', 'y', 'z'].entries()) {
+            const difference = largestDifference(run.series(`${solid}.${symbol}`), reference[solidNamed(expected, solid).id].map((place) => place[axis]));
+            assert.ok(difference < 1e-9, `${name}: ${solid}'s ${symbol} differs from the reference by ${difference} m.`);
+        }
+        return run;
+    };
+    // A torque of 0.05 from the slider and 0.1 from a source term, or from a relationship, is a torque of 0.15.
+    const driven = pendulum({ mode: 'torque', torque: 0.05 });
+    const both = pendulum({ mode: 'torque', torque: 0.15 });
+    const run = await compare('termOnTorque', addTerm(build(driven, 2), 'Arm', 'jointTorque', 0.1), both, ['Arm']);
+    assert.ok(largestDifference(run.series('Arm.jointTorque'), run.times.map(() => 0.15)) < 1e-12, 'The torque shown is the drive\'s and the term\'s together.');
+    await compare('commandOnTorque', addCommand(build(driven, 2), 'Arm', 'jointTorque', 0.1), both, ['Arm']);
+    // A joint nothing drives is driven by the term alone.
+    await compare('termOnFree', addTerm(build(pendulum({ mode: 'free' }), 2), 'Arm', 'jointTorque', 0.15), both, ['Arm']);
+    // On a servo, within its most torque, a steady torque is the setpoint moved by the torque over the stiffness.
+    const servo = (setpoint) => pendulum({ mode: 'servo', setpoint, gain: 2, torqueLimit: 50 });
+    await compare('termOnServo', addTerm(build(servo(0.2), 2), 'Arm', 'jointTorque', 0.1), servo(0.25), ['Arm']);
+    // A motor's joint takes it through jointTorque as it does through motorTorque.
+    const motor = () => build(pendulum({ mode: 'motor', setpoint: 0.4 }), 1);
+    const [through, direct, alone] = [await runDocument(directory, 'termOnMotor', addTerm(motor(), 'Arm', 'jointTorque', 0.1, true)),
+        await runDocument(directory, 'termOnMotorTorque', addTerm(motor(), 'Arm', 'motorTorque', 0.1, true)), await runDocument(directory, 'motorAlone', motor())];
+    assert.ok(largestDifference(through.series('Arm.jointAngle'), direct.series('Arm.jointAngle')) < 1e-9);
+    assert.ok(largestDifference(through.series('Arm.jointAngle'), alone.series('Arm.jointAngle')) > 1e-6, 'The term should move it.');
+    // A slider: 0.5 N from the drive, 1 N from the term.
+    const cart = (force) => {
+        const drawing = exampleDrawing('cartPendulums');
+        const slider = drawing.joints.find(({ kind }) => kind === 'slider');
+        return updateJoint(drawing, slider.id, { drive: { mode: 'torque', torque: force } });
+    };
+    const carried = treeOf(cart(0)).find(({ kind }) => kind === 'slider');
+    const cartName = cart(0).solids.find(({ id }) => id === carried.id).name;
+    await compare('termOnSlider', addTerm(build(cart(0.5), 0.5), cartName, 'jointTorque', 1), cart(1.5), [cartName]);
+    // A ball, about each of its parent's axes.
+    const ball = (torque) => {
+        const drawing = exampleDrawing('ballPendulum');
+        return updateJoint(drawing, jointNamed(drawing, 'Shoulder').id, { drive: { mode: 'torque', torque } });
+    };
+    const document = build(ball([0.01, 0, 0]), 0.5);
+    [0.002, -0.02, 0.015].forEach((value, axis) => addTerm(document, 'Upper link', `jointTorque${axis + 1}`, value));
+    const full = ball([0.012, -0.02, 0.015]);
+    const ballRun = await runDocument(directory, 'termOnBall', document);
+    const reference = simulate(full, ballRun.times);
+    const worst = Math.max(...['x', 'y', 'z'].map((symbol, axis) => largestDifference(ballRun.series(`Upper link.${symbol}`), reference[solidNamed(full, 'Upper link').id].map((place) => place[axis]))));
+    assert.ok(worst < 1e-8, `The ball's link differs from the reference by ${worst} m.`);
+});
+
 // The two-link arm with its shoulder and elbow on motors, keyframed with its waist servo from rest to a pose.
 function motorArm() {
     let drawing = exampleDrawing('twoLinkArm');

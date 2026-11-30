@@ -119,7 +119,7 @@ const biasSymbols = ['pa1', 'pa2', 'pa3', 'pa4', 'pa5', 'pa6'];
 
 const stateNames = {
     jointSpeed: 'Joint speed', jointAngle: 'Joint angle', jointPosition: 'Joint position', jointAcceleration: 'Joint acceleration',
-    jointTorque: 'Drive torque', motorTorque: 'Motor torque at the joint', supplyVoltage: 'Supply voltage', duty: 'Duty cycle', current: 'Current',
+    jointTorque: 'Drive torque', jointTorque1: 'Drive torque x', jointTorque2: 'Drive torque y', jointTorque3: 'Drive torque z', motorTorque: 'Motor torque at the joint', supplyVoltage: 'Supply voltage', duty: 'Duty cycle', current: 'Current',
     torque: 'Torque at the joint', windingTemperature: 'Winding temperature', voltage: 'Voltage', stateOfCharge: 'State of charge', x: 'x', y: 'y', z: 'z', roll: 'Roll', pitch: 'Pitch', yaw: 'Yaw',
     w1: 'Angular velocity x', w2: 'Angular velocity y', w3: 'Angular velocity z',
     v1: 'Velocity at origin x', v2: 'Velocity at origin y', v3: 'Velocity at origin z',
@@ -941,6 +941,7 @@ export function buildModel(drawing, { timeStep = 0.001, runTime = 10, outputInte
             const before = turnBeforeSymbols.ball.map((symbol, index) => addState(node, symbol, index === 0 ? 1 : 0));
             const turn = turnSymbols.ball.map((symbol, index) => addState(node, symbol, index === 0 ? 1 : 0));
             const accelerations = [1, 2, 3].map((axis) => addState(node, `jointAcceleration${axis}`, 0, 'rad/s²'));
+            [1, 2, 3].forEach((axis) => addState(node, `jointTorque${axis}`, 0, 'N·m'));
             speeds.forEach((speed, axis) => integrate(node, speed, accelerations[axis].symbol));
             stepTurn(node, before, turn, speeds.map(({ symbol }) => symbol));
             rotationStates(node, pose);
@@ -1615,8 +1616,10 @@ function jointRelationship(drawing, joint, parentNode, childNode, parentId, chil
         // The tendons' pull on it, as their relationships set it on the child.
         const pulled = roles.tendonForce ? bind(childNode, 'target', 'tendonForce', 'c') : 0;
         const spring = (hinge || slider) && joint.stiffness > 0 ? E.negate(E.multiply('springStiffness', E.subtract(q, 'springRest'))) : 0;
-        forces = [define('tau', E.add(driveTorque, E.negate(E.multiply('damping', qd)), pulled, spring))];
+        // Set on the child and read back from there, so a term added to that state in the canvas (a source term, or a
+        // relationship from a controller) drives the joint too.
         toChild('jointTorque', driveTorque);
+        forces = [define('tau', E.add(bind(childNode, 'target', 'jointTorque', 'c'), E.negate(E.multiply('damping', qd)), pulled, spring))];
     } else if (ball) {
         const [w, x, y, z] = turnSymbols.ball.map((symbol) => bind(childNode, 'target', symbol, 'c'));
         let driveTorque = [0, 0, 0];
@@ -1638,7 +1641,9 @@ function jointRelationship(drawing, joint, parentNode, childNode, parentId, chil
             driveTorque = defineAll('servo', raw.map((value) => E.multiply(value, held)));
         }
         // Its dry friction and its limit are rows (ownRows), as MuJoCo holds them.
-        forces = speeds.map((speed, k) => define(`tau${k + 1}`, E.add(driveTorque[k], E.negate(E.multiply('damping', speed)))));
+        // Its drive's torque about each of its parent's axes, read back from the child as a hinge's is.
+        driveTorque.forEach((value, k) => toChild(`jointTorque${k + 1}`, value));
+        forces = speeds.map((speed, k) => define(`tau${k + 1}`, E.add(bind(childNode, 'target', `jointTorque${k + 1}`, 'c'), E.negate(E.multiply('damping', speed)))));
     } else {
         forces = speeds.map(() => 0);
     }
@@ -2254,8 +2259,9 @@ function tendonRelationships(tendon, parts, tendonNode, rows, w, R, id, timeStep
         }
         const stretch = E.subtract(L, E.max('springLength', E.min('springLengthUpper', L)));
         const force = define('tf', E.add(E.multiply(-1, 'stiffness', stretch), E.multiply(-1, 'damping', Ld), pull));
+        // Read back from the tendon, as the other joints read it, so a term added to its force pulls them all.
         toTendon('force', force);
-        toSolid('tendonForce', E.multiply('coef', force));
+        toSolid('tendonForce', E.multiply('coef', bind(tendonNode, 'target', 'force', 't')));
         if (rows.friction !== undefined || rows.limit !== undefined) parameter('inverseWeight', 'Inverse inertia where drawn', w);
         if (rows.friction !== undefined) {
             const { B } = rowReference(soft.friction, timeStep);

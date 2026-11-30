@@ -667,7 +667,7 @@ function jointInspector(joint) {
         if (drive.mode === 'motor') driveFields.push(...motorFieldsOf(joint, show, unit));
         driveFields.push(`<p class="note">${{
             free: 'Nothing drives it: it moves only as gravity and the rest of the robot move it.',
-            torque: `A constant ${linear ? 'force' : 'torque'}, a live slider on the relationship in the canvas. Wire a motor to it there to drive it from a motor instead.`,
+            torque: `A constant ${linear ? 'force' : 'torque'}, a live slider on the relationship in the canvas. To drive it from your own controller there, set it to 0 and add a term to the Drive torque of the solid it carries.`,
             servo: 'A position servo holds it at its setpoint, a live slider on the relationship in the canvas, pushing with up to its most torque.',
             motor: `A DC motor and gearbox on the robot's battery turn it towards its setpoint: its controller sets the duty cycle from how far it has to go and how fast it is going. Build adds the motor and the battery as nodes in the canvas, with the motor's current, ${linear ? 'force' : 'torque'} and winding temperature and the battery's charge.`
         }[drive.mode]}</p>`);
