@@ -42,7 +42,7 @@ npm run setup:python     # optional: .venv with MuJoCo (needs uv), so test:engin
 
 ## Releasing
 
-As for Konjugate's other add-ons: push a tag `v<version>` matching `package.json`'s version, and `.github/workflows/release.yml` tests, builds, signs (with the `ROBOTICS_SIGNING_PRIVATE_KEY` secret) and verifies the toolbox against Konjugate's `registry/konjugate.robotics.json`, then publishes it as `konjugate.robotics.kja`. `.github/workflows/build.yml` makes an unsigned build, run by hand. Release Konjugate first when the toolbox needs something new from it (`minimumKonjugateVersion`).
+As for Konjugate's other add-ons: push a tag `v<version>` matching `package.json`'s version, and `.github/workflows/release.yml` tests, builds, signs (with the `ROBOTICS_SIGNING_ECDSA_P521_KEY` and `ROBOTICS_SIGNING_ML_DSA_87_KEY` secrets, post-quantum) and verifies the toolbox against Konjugate's `registry/konjugate.robotics.json`, then publishes it as `konjugate.robotics.kja`. `.github/workflows/build.yml` makes an unsigned build, run by hand. Release Konjugate first when the toolbox needs something new from it (`minimumKonjugateVersion`).
 
 ## Licence
 

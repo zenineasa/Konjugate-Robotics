@@ -53,7 +53,8 @@ jobs:
             - name: Sign the built package
               working-directory: konjugate-robotics
               env:
-                  ROBOTICS_SIGNING_PRIVATE_KEY: ${{ secrets.ROBOTICS_SIGNING_PRIVATE_KEY }}
+                  ROBOTICS_SIGNING_ECDSA_P521_KEY: ${{ secrets.ROBOTICS_SIGNING_ECDSA_P521_KEY }}
+                  ROBOTICS_SIGNING_ML_DSA_87_KEY: ${{ secrets.ROBOTICS_SIGNING_ML_DSA_87_KEY }}
               run: node scripts/signPackage.mjs
             - name: Verify the signature against the registry
               working-directory: konjugate-robotics
